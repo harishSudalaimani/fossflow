@@ -12,11 +12,16 @@ const ARCHIVE = path.join(ROOT, "vendor", "fossflow.tar.gz");
 function download(url, destination) {
   return new Promise((resolve, reject) => {
     https.get(url, response => {
-      if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
+      if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
+        if (!response.headers.location) {
+          return reject(new Error("Redirect has no location"));
+        }
+        response.resume();
         return resolve(download(response.headers.location, destination));
       }
 
       if (response.statusCode !== 200) {
+        response.resume();
         return reject(new Error(`Download failed: HTTP ${response.statusCode}`));
       }
 
@@ -35,8 +40,9 @@ function run(command, args, cwd) {
     env: process.env
   });
 
+  if (result.error) throw result.error;
   if (result.status !== 0) {
-    throw new Error(`${command} failed`);
+    throw new Error(`${command} failed with exit code ${result.status}`);
   }
 }
 
@@ -45,7 +51,7 @@ async function main() {
 
   console.log("Downloading FossFLOW source...");
   await download(
-    "https://codeload.github.com/stan-smith/FossFLOW/tar.gz/refs/heads/master",
+    "https://codeload.github.com/stan-smith/FossFLOW/tar.gz/refs/heads/main",
     ARCHIVE
   );
 
