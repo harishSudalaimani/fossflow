@@ -6,74 +6,131 @@ const { spawnSync } = require("child_process");
 const tar = require("tar");
 
 const ROOT = __dirname;
-const SOURCE = path.join(ROOT, "vendor", "FossFLOW");
-const ARCHIVE = path.join(ROOT, "vendor", "fossflow.tar.gz");
+const VENDOR = path.join(ROOT, "vendor");
+const SOURCE = path.join(VENDOR, "FossFLOW");
+const ARCHIVE = path.join(VENDOR, "fossflow.tar.gz");
 
-function download(url, destination) {
+const REPOSITORY =
+  "https://codeload.github.com/wisrovi/FossFLOW/tar.gz/refs/heads/master";
+
+function download(url, destination, redirects = 0) {
   return new Promise((resolve, reject) => {
-    https.get(url, response => {
-      if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
-        if (!response.headers.location) {
-          return reject(new Error("Redirect has no location"));
-        }
+    if (redirects > 10) {
+      return reject(new Error("Too many download redirects"));
+    }
+
+    https.get(url, (response) => {
+      const status = response.statusCode;
+
+      if ([301, 302, 303, 307, 308].includes(status)) {
+        const location = response.headers.location;
         response.resume();
-        return resolve(download(response.headers.location, destination));
+
+        if (!location) {
+          return reject(new Error("Redirect location missing"));
+        }
+
+        return resolve(
+          download(new URL(location, url).toString(), destination, redirects + 1)
+        );
       }
 
-      if (response.statusCode !== 200) {
+      if (status !== 200) {
         response.resume();
-        return reject(new Error(`Download failed: HTTP ${response.statusCode}`));
+        return reject(new Error(`Download failed: HTTP ${status}`));
       }
 
       const output = fs.createWriteStream(destination);
+
       response.pipe(output);
-      output.on("finish", () => output.close(resolve));
+
+      output.on("finish", () => {
+        output.close(resolve);
+      });
+
       output.on("error", reject);
+      response.on("error", reject);
     }).on("error", reject);
   });
 }
 
 function run(command, args, cwd) {
+  console.log(`\n$ ${command} ${args.join(" ")}`);
+
   const result = spawnSync(command, args, {
     cwd,
     stdio: "inherit",
-    env: process.env
+    env: {
+      ...process.env,
+      PORT: "3005",
+      CI: "false"
+    }
   });
 
-  if (result.error) throw result.error;
+  if (result.error) {
+    throw result.error;
+  }
+
   if (result.status !== 0) {
     throw new Error(`${command} failed with exit code ${result.status}`);
   }
 }
 
 async function main() {
-  fs.mkdirSync(path.dirname(ARCHIVE), { recursive: true });
+  console.log("Preparing FossFLOW deployment...");
+
+  fs.mkdirSync(VENDOR, { recursive: true });
+
+  if (fs.existsSync(SOURCE)) {
+    fs.rmSync(SOURCE, { recursive: true, force: true });
+  }
+
+  if (fs.existsSync(ARCHIVE)) {
+    fs.unlinkSync(ARCHIVE);
+  }
 
   console.log("Downloading FossFLOW source...");
-  await download(
-    "https://codeload.github.com/stan-smith/FossFLOW/tar.gz/refs/heads/main",
-    ARCHIVE
-  );
+  await download(REPOSITORY, ARCHIVE);
 
+  console.log("Extracting FossFLOW source...");
   fs.mkdirSync(SOURCE, { recursive: true });
 
-  console.log("Extracting source...");
   await tar.x({
     file: ARCHIVE,
     cwd: SOURCE,
     strip: 1
   });
 
+  if (!fs.existsSync(path.join(SOURCE, "package.json"))) {
+    throw new Error("Invalid FossFLOW source: package.json not found");
+  }
+
   console.log("Installing FossFLOW dependencies...");
   run("npm", ["install", "--no-audit", "--no-fund"], SOURCE);
 
-  console.log("Building FossFLOW...");
-  run("npm", ["run", "build"], SOURCE);
+  console.log("Building FossFLOW library...");
+  run("npm", ["run", "build:lib"], SOURCE);
 
-  console.log("FossFLOW build completed.");
+  console.log("Building FossFLOW application...");
+  run("npm", ["run", "build:app"], SOURCE);
+
+  const output = path.join(
+    SOURCE,
+    "packages",
+    "fossflow-app",
+    "build"
+  );
+
+  if (!fs.existsSync(path.join(output, "index.html"))) {
+    throw new Error(`Build output missing index.html: ${output}`);
+  }
+
+  console.log("\nFossFLOW build completed successfully!");
+  console.log(`Output directory: ${output}`);
+  console.log("Application port: 3005");
 }
 
-main().catch(error => {
-  console.error(error);
+main().catch((error) => {
+  console.error("\nFossFLOW build failed:", error);
   process.exit(1);
 });
