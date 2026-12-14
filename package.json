@@ -1,0 +1,13 @@
+
+{
+  "name": "fossflow-homedroid",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node build.js",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "tar": "^7.4.3"
+  }
+}
